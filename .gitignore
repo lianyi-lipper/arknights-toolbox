@@ -13,4 +13,12 @@ daily_tasks/data/
 
 # 寻访数据（不需要进 Git）
 gacha_tasks/raw_data/
-gacha_tasks/analyze/reports/
+gacha_tasks/analyze/reports/
+
+*.log
+run_log.txt
+.env
+.env.*
+config/
+*.sqlite*
+*.pyc

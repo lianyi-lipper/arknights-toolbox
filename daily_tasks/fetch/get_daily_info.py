@@ -21,8 +21,8 @@ from skland.api.v1 import SklandApiV1
 # ─── 路径配置 ───────────────────────────────────────────────
 DAILY_DIR   = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 CONFIG_FILE = os.path.join(DAILY_DIR, "config.json")
-RAW_DIR     = os.path.join(DAILY_DIR, "raw_data")
-ARCHIVE_DIR = os.path.join(DAILY_DIR, "archive")
+RAW_DIR     = os.path.join(os.environ.get("DAILY_OUTPUT", DAILY_DIR), "raw_data")
+ARCHIVE_DIR = os.path.join(os.environ.get("DAILY_OUTPUT", DAILY_DIR), "archive")
 # ────────────────────────────────────────────────────────────
 
 
@@ -125,7 +125,7 @@ def main():
         if len(elite2) > 5:
             print(f"   ... (以下省略其余 {len(elite2) - 5} 个精二干员)")
     except Exception as e:
-        print(f"❌ 获取玩家信息数据失败: {e}")
+        raise RuntimeError("获取玩家信息数据失败") from None
 
     # 2. 签到信息
     print("\n" + "=" * 40)
@@ -150,7 +150,7 @@ def main():
 
         print(f"\n💡 本月签到日历共计 {len(att.calendar)} 天")
     except Exception as e:
-        print(f"❌ 获取签到数据失败: {e}")
+        raise RuntimeError("获取签到数据失败") from None
 
     # 完成
     today = datetime.now().strftime("%Y-%m-%d")

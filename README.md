@@ -111,3 +111,11 @@ schtasks /create /tn "ArknightsDataFetch" /tr "你的项目实际路径\arknight
 ## 致谢
 
 - 森空岛 API SDK 基于 [aynakeya/skland-api](https://github.com/aynakeya/skland-api)
+
+## Linux 定时任务镜像
+
+Linux 容器运行一次采集与分析后退出。Chromium、Xvfb 和字体随镜像提供，容器用户为 21203。账户文件映射至 /app/daily_tasks/config.json，告警配置映射至 /run/secrets/smtp。两个文件均只读。持久化 daily_tasks/raw_data、daily_tasks/archive、gacha_tasks/raw_data 和 gacha_tasks/analyze/reports。账户及采集结果不要提交。
+
+本地存储测试使用 python gacha_tasks/fetch/test_record_store.py。容器的 --validate 仍会访问外部服务。Windows 使用原 Playwright 浏览器及 Windows 文件锁，Linux 使用 flock 文件锁。
+
+默认分支更新时，GitHub Actions 在无业务凭据的环境中测试镜像并发布到 GHCR。软件版本由提交号及镜像摘要标识。运行时由主机调度，每次使用已验证的本地版本。

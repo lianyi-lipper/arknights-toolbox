@@ -15,6 +15,7 @@
 """
 
 import sys, os, json, time
+import record_store
 
 try:
     from playwright.sync_api import sync_playwright
@@ -26,13 +27,13 @@ except ImportError:
 GACHA_DIR   = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 ROOT_DIR    = os.path.abspath(os.path.join(GACHA_DIR, ".."))
 CONFIG_FILE = os.path.join(ROOT_DIR, "daily_tasks", "config.json")
-RAW_DIR     = os.path.join(GACHA_DIR, "raw_data")
+RAW_DIR     = os.path.join(os.environ.get("GACHA_OUTPUT", GACHA_DIR), "raw_data")
 RAW_FILE    = os.path.join(RAW_DIR, "gacha_records.json")
 
 AK_BASE    = "https://ak.hypergryph.com"
 LOGIN_PAGE = f"{AK_BASE}/user"
 HH_PAGE    = f"{AK_BASE}/user/headhunting"
-HEADLESS   = True  # 改为 False 可看浏览器窗口调试
+HEADLESS   = False  # 改为 False 可看浏览器窗口调试
 # ──────────────────────────────────────────────────────────────
 
 
@@ -47,10 +48,7 @@ def load_config() -> dict:
 
 def load_existing_records() -> list:
     """加载已有的记录"""
-    if os.path.exists(RAW_FILE):
-        with open(RAW_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return []
+    return record_store.load(RAW_FILE)
 
 
 def merge_records(existing: list, new: list) -> list:
@@ -85,8 +83,14 @@ def do_login(page, phone: str, password: str) -> bool:
             continue
     time.sleep(2)
 
-    # 选择鹰角通行证
-    page.mouse.click(580, 380)
+    # 选择鹰角通行证。不要依赖弹窗中的固定坐标，页面布局会变化。
+    try:
+        channel = page.locator("li[data-channel='account']").first
+        channel.wait_for(state="visible", timeout=5000)
+        channel.click()
+    except Exception:
+        print("login stage: debug_channel.png")
+        return False
     time.sleep(3)
 
     # 切换到密码登录
@@ -108,7 +112,12 @@ def do_login(page, phone: str, password: str) -> bool:
             break
 
     phone_input = pwd_input = None
-    for sel in ["input[placeholder*='手机']", "input[type=tel]", "input[name=phone]"]:
+    # 通行证页面使用没有 placeholder/name 的自定义 text input。
+    # 密码登录状态下，第一个非 password 输入框即手机号输入框。
+    for sel in [
+        "input[placeholder*='手机']", "input[type=tel]", "input[name=phone]",
+        "input:not([type=password])",
+    ]:
         try:
             el = frame.locator(sel).first
             if el.is_visible(timeout=2000):
@@ -117,7 +126,7 @@ def do_login(page, phone: str, password: str) -> bool:
         except Exception:
             continue
     if not phone_input:
-        page.screenshot(path=os.path.join(RAW_DIR, "debug.png"))
+        print("login stage: debug.png")
         return False
 
     phone_input.fill(phone)
@@ -154,18 +163,20 @@ def do_login(page, phone: str, password: str) -> bool:
     pwd_input.press("Enter")
     time.sleep(2)
 
-    # 等待登录完成
-    for i in range(15):
-        time.sleep(1)
-        try:
-            text = page.locator("body").inner_text()[:300]
-            if "前往登录" not in text and "当前未登录" not in text:
-                print(f"  ✅ 登录成功 ({i+1}s)")
-                return True
-        except Exception:
-            pass
+    # 等待登录完成。未登录页面本身也包含“前往登录”入口，不能据此判断。
+    # 登录后的个人中心会展示“绑定手机”；通过 DOM 文本等待可避开页面动画
+    # 导致的 locator 可见性瞬态误判，并为慢网络预留足够时间。
+    try:
+        page.wait_for_function(
+            "document.body && document.body.innerText.includes('绑定手机')",
+            timeout=45000,
+        )
+        print("  ✅ 登录成功")
+        return True
+    except Exception:
+        pass
 
-    page.screenshot(path=os.path.join(RAW_DIR, "debug_timeout.png"))
+    print("login stage: debug_timeout.png")
     return False
 
 
@@ -239,6 +250,8 @@ def fetch_gacha_records(page) -> list:
     """)
 
     all_records = []
+    completed = 0
+    pages_seen = 0
     for cat in cats:
         cat_id = cat["id"]
         cat_name = cat["name"].replace("\n", " ")
@@ -250,35 +263,37 @@ def fetch_gacha_records(page) -> list:
             url = f"/user/api/inquiry/gacha/history?category={cat_id}&size=50{extra}"
             result = page.evaluate(f"window.__apiFetch('{url}')")
 
-            if "raw" in result:
-                print(f"    非 JSON 响应，跳过")
-                break
-            if result["status"] != 200:
-                print(f"    HTTP {result['status']}")
-                break
-
+            if result.get("status") != 200 or "raw" in result:
+                raise RuntimeError("Incomplete HTTP page")
             body = result["body"]
             if body.get("code") != 0:
-                print(f"    API 错误: {body.get('msg')}")
-                break
-
+                raise RuntimeError("Page API returned an error")
             data = body.get("data") or {}
-            items = data.get("list") or []
-            has_more = data.get("hasMore", False)
+            items = data.get("list")
+            has_more = data.get("hasMore")
+            if not isinstance(items, list) or has_more not in (False, True) or (has_more and not items):
+                raise RuntimeError("Unusable pagination response")
+            pages_seen += 1
 
             for item in items:
                 item["_category"] = cat_name
             all_records.extend(items)
             print(f"    第{page_num}页: {len(items)}条  累计{len(all_records)}  hasMore={has_more}")
 
-            if not has_more or not items:
+            if not has_more:
+                completed += 1
                 break
+            if page_num > 10000:
+                raise RuntimeError("Non-terminating pagination")
 
             last = items[-1]
             extra = f"&gachaTs={last.get('gachaTs', '')}&pos={last.get('pos', '')}"
             page_num += 1
             time.sleep(0.3)
 
+    if completed != len(cats):
+        raise RuntimeError("Category mismatch")
+    print(f"PAGINATION {completed} {len(cats)} {pages_seen} {len(all_records)}")
     return all_records
 
 
@@ -290,6 +305,8 @@ def main():
     print("=" * 50)
 
     config = load_config()
+    # Fail before browser/network activity if local history is damaged.
+    load_existing_records()
     phone = config.get("phone", "")
     password = config.get("password", "")
     if not phone or not password:
@@ -297,7 +314,7 @@ def main():
         sys.exit(1)
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=HEADLESS)
+        browser = p.chromium.launch(executable_path=os.environ.get("CHROMIUM_PATH"), headless=HEADLESS)
         context = browser.new_context(
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                        "AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36",
@@ -309,28 +326,25 @@ def main():
         if not do_login(page, phone, password):
             print("❌ 登录失败")
             browser.close()
-            return
+            return 1
 
         new_records = fetch_gacha_records(page)
         browser.close()
 
     if not new_records:
         print("\n❌ 未获取到任何寻访记录")
-        return
+        return 1
 
     # 合并 & 保存
-    existing = load_existing_records()
-    merged = merge_records(existing, new_records)
-
-    with open(RAW_FILE, "w", encoding="utf-8") as f:
-        json.dump(merged, f, ensure_ascii=False, indent=2)
+    existing, merged = record_store.save(RAW_FILE, new_records, merge_records)
 
     new_count = len(merged) - len(existing)
     print(f"\n{'='*50}")
     print(f"✅ 本次拉取 {len(new_records)} 条")
     print(f"   已有 {len(existing)} 条 → 合并后 {len(merged)} 条 (新增 {new_count})")
     print(f"💾 {RAW_FILE}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

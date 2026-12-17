@@ -13,6 +13,7 @@ from collections import Counter, defaultdict
 
 # ─── 路径配置 ──────────────────────────────────────────────────
 GACHA_DIR  = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+GACHA_DIR = os.environ.get("GACHA_OUTPUT", GACHA_DIR)
 RAW_FILE   = os.path.join(GACHA_DIR, "raw_data", "gacha_records.json")
 REPORT_DIR = os.path.join(GACHA_DIR, "analyze", "reports")
 # ──────────────────────────────────────────────────────────────
