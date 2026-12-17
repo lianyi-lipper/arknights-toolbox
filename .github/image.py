@@ -20,7 +20,9 @@ def build():
     docker("build", "--pull", "--platform=linux/amd64", "--provenance=false",
            "--label", "org.opencontainers.image.source=https://github.com/" + source,
            "--label", "org.opencontainers.image.revision=" + revision, "-t", ref, ".")
-    test = ["run", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
+    # xvfb-run relies on a startup signal. Match Compose's init: true so
+    # its shell is not PID 1 and can receive this signal.
+    test = ["run", "--init", "--rm", "--network=none", "--read-only", "--cap-drop=ALL",
             "--security-opt=no-new-privileges", "--tmpfs", "/tmp:rw,nosuid,nodev,mode=1777"]
     docker(*test, "--entrypoint", "python", ref, "-c",
            "from pathlib import Path; import ast; "
@@ -29,7 +31,7 @@ def build():
     docker(*test, "--entrypoint", "xvfb-run", ref, "-a", "python", "-c",
            "from playwright.sync_api import sync_playwright; "
            "p=sync_playwright().start(); b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=False); "
-           "assert b.new_page().evaluate('1+1') == 2; b.close(); p.stop()")
+           "assert b.new_page().evaluate('1+1') == 2; b.close(); p.stop()", timeout=150)
     identity = docker("image", "inspect", "-f", "{{.Id}}", ref, capture_output=True, text=True).stdout.strip()
     directory = Path("release")
     directory.mkdir(exist_ok=True)
