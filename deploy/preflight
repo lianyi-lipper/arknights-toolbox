@@ -1,0 +1,118 @@
+"""Check this project's image and mounts. No business operations."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess as sp
+
+ROOT = Path(__file__).resolve().parent
+PROJECT = "arknights-toolbox"
+JOB = "arknights"
+UID = 21203
+REPO = "lianyi-lipper/" + PROJECT
+
+
+def require(ok, why):
+    if not ok:
+        raise ValueError(why)
+
+
+def compose(env):
+    return ["/usr/bin/docker", "compose", "--project-directory", str(ROOT),
+            "--env-file", str(env), "-f", str(ROOT / "compose.yaml")]
+
+
+def check(env):
+    require(env.is_file() and not env.is_symlink() and env.stat().st_uid == 0
+            and env.stat().st_mode & 0o077 == 0, "expected a private root-owned environment file")
+    cfg = {}
+    for line in env.read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            key, sep, value = line.partition("=")
+            require(sep and key not in cfg and re.fullmatch("[A-Z][A-Z0-9_]*", key), "bad setting")
+            cfg[key] = value
+    ref = cfg["ARKNIGHTS_IMAGE"]
+    require(re.fullmatch(re.escape("ghcr.io/" + REPO) + r"@sha256:[0-9a-f]{64}", ref), "pin by digest")
+    config = json.loads(sp.check_output(compose(env) + ["config", "--format", "json"], stderr=sp.PIPE))
+    service = config["services"][JOB]
+    require(config["name"] == PROJECT and set(config["services"]) == {JOB} and
+            service["image"] == ref and service["pull_policy"] == "never" and service["read_only"]
+            and service["init"] and not service.get("ports") and "build" not in service
+            and "user" not in service and not service.get("privileged"), "unexpected Compose settings")
+
+    expected = {
+        '/app/daily_tasks/raw_data': ('data/daily_tasks/raw_data', False),
+        '/app/daily_tasks/archive': ('data/daily_tasks/archive', False),
+        '/app/gacha_tasks/raw_data': ('data/gacha_tasks/raw_data', False),
+        '/app/gacha_tasks/analyze/reports': ('data/gacha_tasks/analyze/reports', False),
+        '/app/daily_tasks/config.json': ('config/account', True),
+        '/run/secrets/smtp': ('config/smtp', True),
+    }
+    mounts = service["volumes"]
+    require(len(mounts) == len(expected) and {v["target"] for v in mounts} == set(expected),
+            "unexpected mount set")
+    for v in mounts:
+        src, readonly = expected[v["target"]]
+        path = ROOT / src
+        require(v["type"] == "bind" and not v["bind"].get("create_host_path")
+                and Path(v["source"]) == path and path.resolve(strict=True) == path
+                and bool(v.get("read_only")) == readonly, "unexpected bind mount")
+        if readonly:
+            st = path.stat()
+            require(path.is_file() and st.st_size and st.st_uid == UID and
+                    stat.S_IMODE(st.st_mode) == 0o400, "check credential owner and mode")
+        else:
+            require(path.is_dir(), "missing data directory")
+    image, = json.loads(sp.check_output(["docker", "image", "inspect", ref], stderr=sp.PIPE))
+    labels = image["Config"]["Labels"]
+    revision = labels["org.opencontainers.image.revision"]
+    require(ref in image["RepoDigests"] and image["Os"] == "linux" and image["Architecture"] == "amd64"
+            and image["Config"]["User"] == f"{UID}:{UID}"
+            and labels["org.opencontainers.image.source"] == "https://github.com/" + REPO
+            and re.fullmatch("[a-f0-9]{40}", revision), "wrong local image")
+    return {"job": JOB, "ref": ref, "revision": revision, "uid": UID}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--env-file", type=Path, default=ROOT / ".env")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--timer", action="store_true")
+    mode.add_argument("--smoke", action="store_true")
+    mode.add_argument("--stop", action="store_true")
+    args = parser.parse_args()
+    if args.stop:
+        invocation = os.environ.get("INVOCATION_ID", "")
+        if os.environ.get("SERVICE_RESULT") != "success" and re.fullmatch("[a-f0-9]{32}", invocation):
+            sp.run(["docker", "stop", "-t", "15", f"scheduled-{JOB}-{invocation}"],
+                   stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=25)
+        return
+    result = check(args.env_file)
+    if args.timer:
+        flag = "--validate" if Path("/run/scheduled-jobs-validate-arknights").is_file() else ""
+        (Path("/run") / PROJECT / "mode").write_text("JOB_MODE=" + flag + "\n")
+    if args.smoke:
+        probe = """import os
+from pathlib import Path
+def check(files, dirs):
+    assert all(Path(p).is_file() and os.access(p, os.R_OK) and not os.access(p, os.W_OK) for p in files)
+    assert all(Path(p).is_dir() and os.access(p, os.W_OK | os.X_OK) for p in dirs)
+import job, playwright.sync_api
+check(['/run/secrets/smtp','/app/daily_tasks/config.json'],
+      ['/app/daily_tasks/raw_data','/app/daily_tasks/archive','/app/gacha_tasks/raw_data','/app/gacha_tasks/analyze/reports'])
+"""
+        sp.run(compose(args.env_file) + ["run", "--rm", "--no-deps", "--pull", "never",
+                                        "-T", "--entrypoint", "python", JOB, "-c", probe],
+               check=True, timeout=90, capture_output=True)
+    print(json.dumps(result), flush=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        # Never include rendered Compose settings or credential contents in logs.
+        raise SystemExit("Preflight failed: " + (str(exc) if type(exc) is ValueError else type(exc).__name__))

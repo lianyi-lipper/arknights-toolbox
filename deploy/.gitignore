@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+.env.*/
+config/
+data/
+.releases/
+.update.lock
+__pycache__/
+*.pyc

@@ -1,0 +1,18 @@
+[Unit]
+Description=Run arknights-toolbox
+Requires=docker.service
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/arknights-toolbox
+RuntimeDirectory=arknights-toolbox
+RuntimeDirectoryMode=0700
+EnvironmentFile=-/run/arknights-toolbox/mode
+UMask=0077
+TimeoutStartSec=62min
+TimeoutStopSec=45s
+ExecStartPre=/usr/bin/python3 -IB preflight --timer
+ExecStart=/usr/bin/docker compose --env-file .env -f compose.yaml run --rm --no-deps --pull never -T --name scheduled-arknights-${INVOCATION_ID} arknights $JOB_MODE
+ExecStopPost=/usr/bin/python3 -IB preflight --stop

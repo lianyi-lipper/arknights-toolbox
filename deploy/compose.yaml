@@ -1,0 +1,27 @@
+name: arknights-toolbox
+services:
+  arknights:
+    init: true
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pull_policy: never
+    logging:
+      driver: local
+      options:
+        max-size: "4m"
+        max-file: "2"
+    image: "${ARKNIGHTS_IMAGE:?Set ARKNIGHTS_IMAGE in .env}"
+    mem_limit: 2304m
+    cpus: 2.0
+    shm_size: 768m
+    pids_limit: 400
+    tmpfs: ["/tmp:rw,nosuid,nodev,size=512m,mode=1777"]
+    volumes:
+      - {type: bind, source: ./data/daily_tasks/raw_data, target: /app/daily_tasks/raw_data, bind: {create_host_path: false}}
+      - {type: bind, source: ./data/daily_tasks/archive, target: /app/daily_tasks/archive, bind: {create_host_path: false}}
+      - {type: bind, source: ./data/gacha_tasks/raw_data, target: /app/gacha_tasks/raw_data, bind: {create_host_path: false}}
+      - {type: bind, source: ./data/gacha_tasks/analyze/reports, target: /app/gacha_tasks/analyze/reports, bind: {create_host_path: false}}
+      - {type: bind, source: ./config/account, target: /app/daily_tasks/config.json, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: ./config/smtp, target: /run/secrets/smtp, read_only: true, bind: {create_host_path: false}}
