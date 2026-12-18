@@ -32,6 +32,8 @@ def build():
            "from playwright.sync_api import sync_playwright; "
            "p=sync_playwright().start(); b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=False); "
            "assert b.new_page().evaluate('1+1') == 2; b.close(); p.stop()", timeout=150)
+    docker(*test, "--user=0:0", "--cap-add=CHOWN", "--tmpfs", "/output:rw,mode=0700",
+           ref, "init", image + "@sha256:" + "a" * 64)
     identity = docker("image", "inspect", "-f", "{{.Id}}", ref, capture_output=True, text=True).stdout.strip()
     directory = Path("release")
     directory.mkdir(exist_ok=True)

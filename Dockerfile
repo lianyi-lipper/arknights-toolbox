@@ -13,5 +13,8 @@ COPY --chown=21203:21203 skland/__init__.py /app/skland/
 COPY --chown=21203:21203 skland/api/SecuritySm.py skland/api/__init__.py skland/api/auth.py skland/api/client.py skland/api/game.py /app/skland/api/
 COPY --chown=21203:21203 skland/api/v1/__init__.py skland/api/v1/auth.py skland/api/v1/client.py skland/api/v1/game.py /app/skland/api/v1/
 COPY --chown=21203:21203 skland/model/__init__.py skland/model/attendance.py skland/model/data.py skland/model/exception.py skland/model/player.py /app/skland/model/
+COPY container_entry.py /usr/local/lib/container_entry.py
+COPY deploy/.env.example deploy/README.md deploy/compose.yaml deploy/preflight deploy/arknights-toolbox.service deploy/arknights-toolbox.timer /deploy/
+LABEL io.lianyi.deployment="1"
 USER 21203:21203
-ENTRYPOINT ["xvfb-run", "-a", "-s", "-screen 0 1280x800x24 -nolisten tcp", "python", "/app/job.py"]
+ENTRYPOINT ["python", "-IB", "/usr/local/lib/container_entry.py"]

@@ -8,7 +8,8 @@ import shutil
 import stat
 import subprocess as sp
 
-ROOT = Path(__file__).resolve().parent
+TEMPLATES = Path(__file__).resolve().parent
+ROOT = TEMPLATES
 PROJECT = "arknights-toolbox"
 JOB = "arknights"
 UID = 21203
@@ -22,7 +23,7 @@ def require(ok, why):
 
 def compose(env):
     return ["/usr/bin/docker", "compose", "--project-directory", str(ROOT),
-            "--env-file", str(env), "-f", str(ROOT / "compose.yaml")]
+            "--env-file", str(env), "-f", str(TEMPLATES / "compose.yaml")]
 
 
 def check(env):
@@ -77,13 +78,19 @@ def check(env):
 
 
 def main():
+    global ROOT
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project-directory", type=Path, help="actual host mounts during a staged release")
     parser.add_argument("--env-file", type=Path, default=ROOT / ".env")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--timer", action="store_true")
     mode.add_argument("--smoke", action="store_true")
     mode.add_argument("--stop", action="store_true")
     args = parser.parse_args()
+    if args.project_directory:
+        ROOT = args.project_directory.resolve(strict=True)
+    if args.timer:
+        require(not (ROOT / ".releases" / "pending").exists(), "incomplete release, run recovery")
     if args.stop:
         invocation = os.environ.get("INVOCATION_ID", "")
         if os.environ.get("SERVICE_RESULT") != "success" and re.fullmatch("[a-f0-9]{32}", invocation):

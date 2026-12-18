@@ -4,6 +4,7 @@ on:
     branches: [master]
     paths:
       - '**.py'
+      - 'deploy/**'
       - 'Dockerfile'
       - '.dockerignore'
       - '.github/workflows/image.yml'

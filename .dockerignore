@@ -20,3 +20,10 @@
 !skland/model/data.py
 !skland/model/exception.py
 !skland/model/player.py
+!container_entry.py
+!deploy/.env.example
+!deploy/README.md
+!deploy/compose.yaml
+!deploy/preflight
+!deploy/arknights-toolbox.service
+!deploy/arknights-toolbox.timer

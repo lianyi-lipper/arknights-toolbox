@@ -1,10 +1,20 @@
 # 明日方舟 · Linux 定时部署
 
-安装 Docker 或克隆仓库后，仍需手动准备下表中的本机文件。Compose 已设置 `create_host_path: false`，挂载路径缺失时容器无法启动。**日常更新镜像无需重建目录或重新初始化数据。**
+## 从镜像初始化
+
+在 Linux amd64 主机安装 Docker、Compose 插件、Python 3 和 systemd。先按下文导入镜像，或直接使用已验证的本地镜像。在下面两处用同一个完整引用（`ghcr.io/lianyi-lipper/arknights-toolbox@sha256:` 加 64 位摘要）替换 `IMAGE_REF`。
+
+```sh
+docker run --rm --pull never --network none --read-only --user 0:0 --cap-drop ALL --cap-add CHOWN --security-opt no-new-privileges -v /opt/arknights-toolbox:/output IMAGE_REF init IMAGE_REF
+```
+
+只挂载本项目目录。初始化会释放下表的六个部署文件，创建 `config/` 和项目内的数据目录，并写入带镜像引用的 `.env`。省略 `init` 后面的摘要时需手动填写 `.env`。已有 `.env` 时再次初始化不会改动文件。正常任务仍以 UID 21203 运行。
+
+补齐凭据和业务数据后再检查并启用定时器。初始化不会联网执行业务任务，也不会在宿主机启用服务。迁移前先停用旧定时器并等任务结束。
 
 ## 首次部署清单
 
-在安装了 Docker、Compose 插件、Python 3 和 systemd 的 Linux amd64 主机上以 root 操作。若从旧主机迁移，先停用旧定时器并等当前任务结束，再复制数据。
+下表也适用于手动部署。使用 `init` 后跳过已完成的步骤。
 
 下表的相对路径均从 `/opt/arknights-toolbox/` 算起。挂载源必须是真实目录或文件，不能是软链接。
 
@@ -57,4 +67,8 @@ systemctl list-timers arknights-toolbox.timer
 journalctl -u arknights-toolbox.service -n 40
 ```
 
-容器退出后自动移除，镜像和挂载数据保留。使用通用更新工具时，`.update.lock` 和 `.releases/` 由工具按需创建。迁移时保留发布历史和回退所需的本地镜像。不要将真实 `.env`、凭据、数据或发布历史提交到仓库。
+## 更新和回退
+
+部署文件随镜像版本发布。通用发布工具会一起切换 `compose.yaml`、`preflight`、`README.md`、`.env.example`、服务和定时器，并同步已安装的 systemd 单元。请将个人设置放在 `.env`、`config/` 或 systemd 的独立覆盖配置中。发布工具只改 `.env` 的镜像引用，保留其他配置和数据。回退不会还原数据库或历史文件。
+
+临时容器退出后自动移除。迁移时保留 `.releases/` 和回退镜像。不要将真实配置或数据提交到仓库或打包进镜像。
